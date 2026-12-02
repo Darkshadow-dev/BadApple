@@ -3,18 +3,23 @@ import tkinter as tk
 from tkinter import messagebox
 from pathlib import Path
 import cv2
+import pygame
+import imageio_ffmpeg
+import subprocess
+import tempfile
 import os
 import sys
 import time
 
 # ============================================================
-# BAD APPLE - ASCII TEXT ANIMATION
+# BAD APPLE - ASCII TEXT ANIMATION WITH AUDIO
 # ============================================================
 
 FPS = 30
 FRAME_INTERVAL = 1.0 / FPS
 
 COUNTDOWN = 5
+
 ASCII_WIDTH = 110
 CHAR_ASPECT = 0.55
 
@@ -46,8 +51,11 @@ stopped = False
 frame_number = 0
 countdown_remaining = COUNTDOWN
 
+audio_path = None
+audio_ready = False
+
 # ============================================================
-# CREATE TEXT FILE
+# CREATE OUTPUT FILE
 # ============================================================
 
 if not TEXT_PATH.exists():
@@ -58,8 +66,9 @@ if not TEXT_PATH.exists():
 # ============================================================
 
 root = tk.Tk()
+
 root.title("Bad Apple ASCII")
-root.geometry("420x260")
+root.geometry("440x280")
 root.resizable(False, False)
 root.configure(bg="#171717")
 
@@ -70,6 +79,7 @@ title = tk.Label(
     fg="white",
     bg="#171717"
 )
+
 title.pack(pady=15)
 
 status_label = tk.Label(
@@ -79,6 +89,7 @@ status_label = tk.Label(
     fg="#00ff99",
     bg="#171717"
 )
+
 status_label.pack(pady=5)
 
 frame_label = tk.Label(
@@ -88,7 +99,59 @@ frame_label = tk.Label(
     fg="white",
     bg="#171717"
 )
+
 frame_label.pack(pady=5)
+
+# ============================================================
+# AUDIO EXTRACTION
+# ============================================================
+
+def extract_audio():
+
+    global audio_path
+    global audio_ready
+
+    status_label.config(
+        text="Extracting audio..."
+    )
+
+    root.update_idletasks()
+
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
+    temporary_file = tempfile.NamedTemporaryFile(
+        suffix=".wav",
+        delete=False
+    )
+
+    audio_path = temporary_file.name
+    temporary_file.close()
+
+    command = [
+        ffmpeg,
+        "-y",
+        "-i", str(VIDEO_PATH),
+        "-vn",
+        "-ac", "2",
+        "-ar", "44100",
+        "-f", "wav",
+        audio_path
+    ]
+
+    subprocess.run(
+        command,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True
+    )
+
+    pygame.mixer.init()
+
+    pygame.mixer.music.load(
+        audio_path
+    )
+
+    audio_ready = True
 
 # ============================================================
 # ASCII CONVERSION
@@ -114,6 +177,7 @@ def frame_to_ascii(frame):
     )
 
     result = []
+
     ramp_length = len(CHARACTERS)
 
     for row in resized:
@@ -125,12 +189,26 @@ def frame_to_ascii(frame):
             brightness = int(pixel)
 
             index = int(
-                brightness / 255 * (ramp_length - 1)
+                brightness
+                / 255
+                * (ramp_length - 1)
             )
 
-            line.append(CHARACTERS[index])
+            index = max(
+                0,
+                min(
+                    index,
+                    ramp_length - 1
+                )
+            )
 
-        result.append("".join(line))
+            line.append(
+                CHARACTERS[index]
+            )
+
+        result.append(
+            "".join(line)
+        )
 
     return "\n".join(result)
 
@@ -140,8 +218,8 @@ def frame_to_ascii(frame):
 
 def write_text_frame(text):
 
-    # Open with "w" to erase the previous frame.
-    # Then write the new frame directly into the file.
+    # "w" erases the previous frame.
+    # The new ASCII frame is written directly into BadApple.txt.
 
     with open(
         TEXT_PATH,
@@ -164,17 +242,43 @@ def stop_animation():
     global paused
     global video
 
+    if stopped:
+        return
+
     stopped = True
     running = False
     paused = False
 
+    # Stop audio
+    if audio_ready:
+
+        try:
+            pygame.mixer.music.stop()
+        except pygame.error:
+            pass
+
+    # Release video
     if video is not None:
+
         video.release()
         video = None
 
-    status_label.config(text="Stopped")
+    # Remove temporary audio file
+    if audio_path and os.path.exists(audio_path):
 
-    root.after(300, root.destroy)
+        try:
+            os.remove(audio_path)
+        except OSError:
+            pass
+
+    status_label.config(
+        text="Stopped"
+    )
+
+    root.after(
+        300,
+        root.destroy
+    )
 
 # ============================================================
 # PAUSE / RESUME
@@ -190,11 +294,30 @@ def toggle_pause():
     paused = not paused
 
     if paused:
-        pause_button.config(text="Resume")
-        status_label.config(text="Paused")
+
+        pause_button.config(
+            text="Resume"
+        )
+
+        status_label.config(
+            text="Paused"
+        )
+
+        if audio_ready:
+            pygame.mixer.music.pause()
+
     else:
-        pause_button.config(text="Pause")
-        status_label.config(text="Playing")
+
+        pause_button.config(
+            text="Pause"
+        )
+
+        status_label.config(
+            text="Playing"
+        )
+
+        if audio_ready:
+            pygame.mixer.music.unpause()
 
 # ============================================================
 # COUNTDOWN
@@ -208,7 +331,12 @@ def countdown_tick():
         return
 
     if paused:
-        root.after(100, countdown_tick)
+
+        root.after(
+            100,
+            countdown_tick
+        )
+
         return
 
     if countdown_remaining > 0:
@@ -219,13 +347,20 @@ def countdown_tick():
 
         countdown_remaining -= 1
 
-        root.after(1000, countdown_tick)
+        root.after(
+            1000,
+            countdown_tick
+        )
 
     else:
 
         status_label.config(
-            text="Writing frames to BadApple.txt"
+            text="Playing audio and ASCII"
         )
+
+        # Start audio at the beginning
+        if audio_ready:
+            pygame.mixer.music.play()
 
         play_frame()
 
@@ -241,6 +376,7 @@ def start_animation():
     global stopped
     global frame_number
     global countdown_remaining
+    global audio_ready
 
     if running:
         return
@@ -249,12 +385,15 @@ def start_animation():
 
         messagebox.showerror(
             "Missing video",
-            "BadApple.mp4 was not found in the app folder."
+            "BadApple.mp4 was not found beside the app."
         )
 
         return
 
-    video = cv2.VideoCapture(str(VIDEO_PATH))
+    # Open video
+    video = cv2.VideoCapture(
+        str(VIDEO_PATH)
+    )
 
     if not video.isOpened():
 
@@ -275,19 +414,47 @@ def start_animation():
     frame_number = 0
     countdown_remaining = COUNTDOWN
 
-    run_button.config(state="disabled")
-    pause_button.config(state="normal")
-    stop_button.config(state="normal")
+    run_button.config(
+        state="disabled"
+    )
 
-    pause_button.config(text="Pause")
+    pause_button.config(
+        state="normal",
+        text="Pause"
+    )
 
-    # Open the real output text file
+    stop_button.config(
+        state="normal"
+    )
+
+    # Open the actual text document
     try:
-        os.startfile(str(TEXT_PATH))
+
+        os.startfile(
+            str(TEXT_PATH)
+        )
+
     except Exception as error:
+
         messagebox.showwarning(
-            "Open text file",
+            "Text file",
             f"Could not open BadApple.txt:\n{error}"
+        )
+
+    # Extract and load audio
+    try:
+
+        extract_audio()
+
+    except Exception as error:
+
+        audio_ready = False
+
+        messagebox.showwarning(
+            "Audio error",
+            "Could not extract audio from the video.\n\n"
+            f"{error}\n\n"
+            "The ASCII animation will still run."
         )
 
     countdown_tick()
@@ -304,7 +471,12 @@ def play_frame():
         return
 
     if paused:
-        root.after(50, play_frame)
+
+        root.after(
+            50,
+            play_frame
+        )
+
         return
 
     if video is None:
@@ -314,7 +486,7 @@ def play_frame():
 
     success, frame = video.read()
 
-    # Loop video
+    # Loop video at the end
     if not success:
 
         video.set(
@@ -331,18 +503,18 @@ def play_frame():
             cv2.COLOR_BGR2GRAY
         )
 
-        ascii_frame = frame_to_ascii(gray)
+        ascii_frame = frame_to_ascii(
+            gray
+        )
 
         try:
 
-            # Erase previous frame and write current frame
-            write_text_frame(ascii_frame)
+            # Erase and write the current frame
+            write_text_frame(
+                ascii_frame
+            )
 
         except OSError as error:
-
-            status_label.config(
-                text="Could not write BadApple.txt"
-            )
 
             messagebox.showerror(
                 "Text file error",
@@ -358,10 +530,16 @@ def play_frame():
             text=f"Frame: {frame_number}"
         )
 
-    # Maintain 30 FPS target
-    elapsed = time.perf_counter() - frame_start
+    # Target 30 FPS
+    elapsed = (
+        time.perf_counter()
+        - frame_start
+    )
 
-    remaining = FRAME_INTERVAL - elapsed
+    remaining = (
+        FRAME_INTERVAL
+        - elapsed
+    )
 
     delay_ms = max(
         1,
@@ -381,7 +559,10 @@ button_frame = tk.Frame(
     root,
     bg="#171717"
 )
-button_frame.pack(pady=15)
+
+button_frame.pack(
+    pady=15
+)
 
 run_button = tk.Button(
     button_frame,
@@ -392,7 +573,11 @@ run_button = tk.Button(
     fg="white",
     font=("Segoe UI", 10, "bold")
 )
-run_button.pack(side="left", padx=5)
+
+run_button.pack(
+    side="left",
+    padx=5
+)
 
 pause_button = tk.Button(
     button_frame,
@@ -404,7 +589,11 @@ pause_button = tk.Button(
     font=("Segoe UI", 10, "bold"),
     state="disabled"
 )
-pause_button.pack(side="left", padx=5)
+
+pause_button.pack(
+    side="left",
+    padx=5
+)
 
 stop_button = tk.Button(
     button_frame,
@@ -416,15 +605,23 @@ stop_button = tk.Button(
     font=("Segoe UI", 10, "bold"),
     state="disabled"
 )
-stop_button.pack(side="left", padx=5)
+
+stop_button.pack(
+    side="left",
+    padx=5
+)
 
 # ============================================================
-# CLOSE APP
+# CLOSE APPLICATION
 # ============================================================
 
 root.protocol(
     "WM_DELETE_WINDOW",
     stop_animation
 )
+
+# ============================================================
+# RUN APPLICATION
+# ============================================================
 
 root.mainloop()

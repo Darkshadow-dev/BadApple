@@ -1,9 +1,27 @@
-pip install opencv-python pyinstaller
+Install all required libraries
 
-python -m pip install pyinstaller
-
-python -m ensurepip --upgrade
 python -m pip install --upgrade pip
-python -m pip install pyinstaller
+python -m pip install opencv-python pygame imageio-ffmpeg pyinstaller
+
+Build the EXE
 
 python -m PyInstaller --onefile --noconsole BadApple.py
+
+
+Move the EXE
+After building, move:
+Bad Apple\dist\BadApple.exe
+
+
+into:
+Bad Apple\
+├── BadApple.exe
+├── BadApple.mp4
+└── BadApple.txt
+
+
+Then run BadApple.exe.
+
+If python -m pip says pip is missing, run this:
+python -m ensurepip --upgrade
+if pip isn't available
